@@ -1,0 +1,18 @@
+{
+    "12-Science": [
+        {
+            "roll": "1",
+            "name": "RAJA",
+            "exams": {
+                "pt1": {
+                    "English": 1.0,
+                    "Maths": 2.0,
+                    "Physics": 3.0,
+                    "Chemistry": 4.0,
+                    "Biology": 5.0,
+                    "Computer": 6.0
+                }
+            }
+        }
+    ]
+}
