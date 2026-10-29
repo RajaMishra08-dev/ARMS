@@ -1,4 +1,5 @@
 import sys
+import mysql.connector as sql
 import tkinter as tk
 from tkinter import messagebox
 from tkinter import ttk
@@ -197,6 +198,9 @@ def create_window(root, title="", size=None, zoomed=False, modal=False):
         window.grab_set()
     else:
         pass
+
+    # Escape returns to the previous screen by closing this window.
+    window.bind("<Escape>", lambda event: window.destroy())
 
     dark_mode_is_active = windows_dark_mode()
 
@@ -702,6 +706,9 @@ def add_student(
         pady=20,
     )
 
+    # Enter saves the student from any field in this form.
+    window.bind("<Return>", lambda event: save_student_from_form())
+
     return window
 
 
@@ -781,6 +788,8 @@ def search_student(
         height=1,
         pady=15,
     )
+
+    window.bind("<Return>", lambda event: search_for_student())
 
     return window
 
@@ -869,6 +878,8 @@ def add_exam(
         height=1,
         pady=15,
     )
+
+    popup_window.bind("<Return>", lambda event: proceed_to_mark_entry())
 
     return popup_window
 
@@ -967,6 +978,8 @@ def start_exam_entry(
         height=1,
         pady=20,
     )
+
+    window.bind("<Return>", lambda event: save_marks_and_load_next_student())
 
     load_current_student()
 
@@ -1171,151 +1184,390 @@ def build_main_window(title, menu):
 
     return root
 
+#DATABASE FUNCTIONS
 
-if __name__ == "__main__":
-    database = {}
+def connect_database():
+    conn = sql.connect(
+        host="localhost",
+        user="root",
+        password="123456",
+        database="school",
+        use_pure=True,
+    )
+    return conn
 
-    def save_student(roll_number, student_name, class_name, section_name):
-        class_section_key = class_name + "-" + section_name
 
-        if class_section_key in database:
-            students_in_class = database[class_section_key]
+def setup_database():
+    conn = sql.connect(
+        host="localhost",
+        user="root",
+        password="123456",
+        use_pure=True,
+    )
+    cursor = conn.cursor()
+    cursor.execute("CREATE DATABASE IF NOT EXISTS school")
+    cursor.close()
+    conn.close()
+
+
+    conn = connect_database()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS students (
+            ID INT,
+            CLASS VARCHAR(3),
+            SECTION VARCHAR(10),
+            ROLL_NO TINYINT,
+            NAME VARCHAR(30),
+            PRIMARY KEY (CLASS, SECTION, ROLL_NO)
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS exams (
+            CLASS VARCHAR(3),
+            SECTION VARCHAR(10),
+            EXAM_NAME VARCHAR(50),
+            PRIMARY KEY (CLASS, SECTION, EXAM_NAME)
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS marks (
+            CLASS VARCHAR(3),
+            SECTION VARCHAR(10),
+            ROLL_NO TINYINT,
+            EXAM_NAME VARCHAR(50),
+            SUBJECT VARCHAR(30),
+            MARKS DECIMAL(6, 2),
+            PRIMARY KEY (CLASS, SECTION, ROLL_NO, EXAM_NAME, SUBJECT)
+        )
+    """)
+
+    conn.commit()
+    cursor.close()
+    conn.close()
+
+
+def save_student(roll_number, student_name, class_name, section_name):
+    conn = None
+    cursor = None
+
+    try:
+        conn = connect_database()
+        cursor = conn.cursor()
+
+        # Find the next ID number.
+        cursor.execute("SELECT MAX(ID) FROM students")
+        result = cursor.fetchone()
+        last_id = result[0]
+
+        if last_id is None:
+            student_id = 1
         else:
-            students_in_class = []
+            student_id = last_id + 1
 
-        duplicate_roll_number = False
+        query = """
+            INSERT INTO students (ID, CLASS, SECTION, ROLL_NO, NAME)
+            VALUES (%s, %s, %s, %s, %s)
+        """
+        values = (
+            student_id,
+            class_name,
+            section_name,
+            int(roll_number),
+            student_name,
+        )
+        cursor.execute(query, values)
+        conn.commit()
+        return True, "Student added successfully."
 
-        for student in students_in_class:
-            existing_roll_number = student["roll"]
+    except sql.IntegrityError:
+        return False, "This roll number already exists in that class and section."
 
-            if existing_roll_number == roll_number:
-                duplicate_roll_number = True
-                break
-            else:
-                pass
+    except (sql.Error, ValueError) as error:
+        return False, "Could not save student: " + str(error)
 
-        if duplicate_roll_number == True:
-            return False, "Duplicate roll number"
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conn is not None and conn.is_connected():
+            conn.close()
+
+
+def find_student(roll_number, class_section_key):
+    class_name, section_name = class_section_key.split("-", 1)
+    students = []
+    conn = None
+    cursor = None
+
+    try:
+        conn = connect_database()
+        cursor = conn.cursor()
+
+        if roll_number == "":
+            query = """
+                SELECT ROLL_NO, NAME
+                FROM students
+                WHERE CLASS = %s AND SECTION = %s
+                ORDER BY ROLL_NO
+            """
+            values = (class_name, section_name)
         else:
-            pass
+            query = """
+                SELECT ROLL_NO, NAME
+                FROM students
+                WHERE CLASS = %s AND SECTION = %s AND ROLL_NO = %s
+                ORDER BY ROLL_NO
+            """
+            values = (class_name, section_name, int(roll_number))
 
-        if class_section_key not in database:
-            database[class_section_key] = []
-        else:
-            pass
+        cursor.execute(query, values)
+        rows = cursor.fetchall()
 
-        new_student = {}
-        new_student["roll"] = roll_number
-        new_student["name"] = student_name
-        new_student["exams"] = {}
+        for row in rows:
+            student = {}
+            student["roll"] = row[0]
+            student["name"] = row[1]
+            students.append(student)
 
-        database[class_section_key].append(new_student)
+        return students
 
-        return True, "Student added"
+    except (sql.Error, ValueError) as error:
+        messagebox.showerror("Database Error", str(error))
+        return []
 
-    def find_student(roll_number, class_section_key):
-        matching_students = []
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conn is not None and conn.is_connected():
+            conn.close()
 
-        if class_section_key in database:
-            students_in_class = database[class_section_key]
-        else:
-            students_in_class = []
 
-        for student in students_in_class:
-            student_roll_number = student["roll"]
+def save_marks(class_section_key, exam_name, marks_for_students):
+    class_name, section_name = class_section_key.split("-", 1)
+    conn = None
+    cursor = None
 
-            if roll_number == "":
-                matching_students.append(student)
-            else:
-                if student_roll_number == roll_number:
-                    matching_students.append(student)
-                else:
-                    pass
+    try:
+        conn = connect_database()
+        cursor = conn.cursor()
 
-        return matching_students
+        cursor.execute(
+            """
+            INSERT IGNORE INTO exams (CLASS, SECTION, EXAM_NAME)
+            VALUES (%s, %s, %s)
+            """,
+            (class_name, section_name, exam_name),
+        )
 
-    def save_marks(class_section_key, exam_name, marks_for_students):
-        if class_section_key in database:
-            students_in_class = database[class_section_key]
-        else:
-            students_in_class = []
+        for roll_number in marks_for_students:
+            subject_marks = marks_for_students[roll_number]
 
-        for student in students_in_class:
-            roll_number = student["roll"]
+            for subject_name in subject_marks:
+                mark = subject_marks[subject_name]
+                cursor.execute(
+                    """
+                    INSERT INTO marks
+                    (CLASS, SECTION, ROLL_NO, EXAM_NAME, SUBJECT, MARKS)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    ON DUPLICATE KEY UPDATE MARKS = VALUES(MARKS)
+                    """,
+                    (
+                        class_name,
+                        section_name,
+                        int(roll_number),
+                        exam_name,
+                        subject_name,
+                        mark,
+                    ),
+                )
 
-            if roll_number in marks_for_students:
-                student_marks = marks_for_students[roll_number]
-                student["exams"][exam_name] = student_marks
-            else:
-                pass
+        conn.commit()
 
-    def get_exams(class_section_key):
-        exam_names = []
+    except sql.Error as error:
+        if conn is not None:
+            conn.rollback()
+        messagebox.showerror("Database Error", "Could not save marks: " + str(error))
 
-        if class_section_key in database:
-            students_in_class = database[class_section_key]
-        else:
-            students_in_class = []
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conn is not None and conn.is_connected():
+            conn.close()
 
-        for student in students_in_class:
-            student_exams = student["exams"]
 
-            for exam_name in student_exams:
-                if exam_name not in exam_names:
-                    exam_names.append(exam_name)
-                else:
-                    pass
+def get_exams(class_section_key):
+    class_name, section_name = class_section_key.split("-", 1)
+    exams = []
+    conn = None
+    cursor = None
 
-        exam_names.sort()
-        return exam_names
+    try:
+        conn = connect_database()
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT EXAM_NAME
+            FROM exams
+            WHERE CLASS = %s AND SECTION = %s
+            ORDER BY EXAM_NAME
+            """,
+            (class_name, section_name),
+        )
+        rows = cursor.fetchall()
 
-    def get_class_section_map():
-        class_section_map = {}
+        for row in rows:
+            exams.append(row[0])
 
-        for class_section_key in database:
-            key_parts = class_section_key.split("-", 1)
-            class_name = key_parts[0]
-            section_name = key_parts[1]
+        return exams
+
+    except sql.Error as error:
+        messagebox.showerror("Database Error", str(error))
+        return []
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conn is not None and conn.is_connected():
+            conn.close()
+
+
+def get_class_section_map():
+    class_section_map = {}
+    conn = None
+    cursor = None
+
+    try:
+        conn = connect_database()
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT DISTINCT CLASS, SECTION FROM students ORDER BY CLASS, SECTION"
+        )
+        rows = cursor.fetchall()
+
+        for row in rows:
+            class_name = row[0]
+            section_name = row[1]
 
             if class_name not in class_section_map:
                 class_section_map[class_name] = []
-            else:
-                pass
 
             class_section_map[class_name].append(section_name)
 
         return class_section_map
 
-    def get_students(class_section_key):
-        if class_section_key in database:
-            students = database[class_section_key]
-        else:
-            students = []
+    except sql.Error as error:
+        messagebox.showerror("Database Error", str(error))
+        return {}
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conn is not None and conn.is_connected():
+            conn.close()
+
+
+def get_students(class_section_key):
+    class_name, section_name = class_section_key.split("-", 1)
+    students = []
+    students_by_roll = {}
+    conn = None
+    cursor = None
+
+    try:
+        conn = connect_database()
+        cursor = conn.cursor()
+
+        cursor.execute(
+            """
+            SELECT ROLL_NO, NAME
+            FROM students
+            WHERE CLASS = %s AND SECTION = %s
+            ORDER BY ROLL_NO
+            """,
+            (class_name, section_name),
+        )
+        student_rows = cursor.fetchall()
+
+        for row in student_rows:
+            student = {}
+            student["roll"] = row[0]
+            student["name"] = row[1]
+            student["exams"] = {}
+            students.append(student)
+            students_by_roll[row[0]] = student
+
+        cursor.execute(
+            """
+            SELECT ROLL_NO, EXAM_NAME, SUBJECT, MARKS
+            FROM marks
+            WHERE CLASS = %s AND SECTION = %s
+            """,
+            (class_name, section_name),
+        )
+        mark_rows = cursor.fetchall()
+
+        for row in mark_rows:
+            roll_number = row[0]
+            exam_name = row[1]
+            subject_name = row[2]
+            mark = float(row[3])
+
+            if roll_number in students_by_roll:
+                student = students_by_roll[roll_number]
+
+                if exam_name not in student["exams"]:
+                    student["exams"][exam_name] = {}
+
+                student["exams"][exam_name][subject_name] = mark
 
         return students
 
-    def open_add_student(root):
-        add_student(root, save_student)
+    except sql.Error as error:
+        messagebox.showerror("Database Error", str(error))
+        return []
 
-    def open_search_student(root):
-        search_student(root, find_student)
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conn is not None and conn.is_connected():
+            conn.close()
 
-    def open_add_exam(root):
-        add_exam(
-            root,
-            get_students,
-            save_marks,
+def open_add_student(root):
+    add_student(root, save_student)
+
+
+def open_search_student(root):
+    search_student(root, find_student)
+
+
+def open_add_exam(root):
+    add_exam(root, get_students, save_marks)
+
+
+def open_merit_list(root):
+    class_section_map = get_class_section_map()
+    merit_list(
+        root,
+        class_section_map,
+        get_exams,
+        get_students,
+    )
+
+
+if __name__ == "__main__":
+    try:
+        setup_database()
+    except sql.Error as error:
+        messagebox.showerror(
+            "MySQL Connection Error",
+            "Could not connect to MySQL. Check that MySQL Server is running "
+            "and that the username and password are correct.\n\n"
+            + str(error),
         )
-
-    def open_merit_list(root):
-        class_section_map = get_class_section_map()
-
-        merit_list(
-            root,
-            class_section_map,
-            get_exams,
-            get_students,
-        )
+        sys.exit()
 
     main_menu = []
     main_menu.append(("Add Student", open_add_student))
