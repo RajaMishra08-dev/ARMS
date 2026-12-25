@@ -1576,7 +1576,7 @@ if __name__ == "__main__":
     main_menu.append(("Class-wise Merit List", open_merit_list))
 
     application = build_main_window(
-        "Student Result Management System",
+        "ACADEMIC RECORD MANAGEMENT SYSTEM",
         main_menu,
     )
 
